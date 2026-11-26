@@ -6,9 +6,14 @@
   <title>KIMYA-SOS | Police & Authority Command Center</title>
   <style>
     body { margin: 0; font-family: Arial, sans-serif; background: #0f172a; color: white; display: flex; flex-direction: column; height: 100vh; }
-    header { background: #1e293b; padding: 14px 20px; display: flex; justify-content: space-between; align-items: center; border-bottom: 3px solid #ef4444; }
+    header { background: #1e293b; padding: 14px 20px; display: flex; justify-content: space-between; align-items: center; border-bottom: 3px solid #ef4444; flex-wrap: wrap; gap: 10px; }
     header h1 { margin: 0; font-size: 1.1rem; }
+    .controls { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
     .badge { background: #ef4444; padding: 6px 14px; border-radius: 14px; font-size: 0.85rem; font-weight: bold; }
+    .alarm-btn { background: #eab308; color: #0f172a; border: none; padding: 7px 14px; border-radius: 8px; font-weight: bold; font-size: 0.85rem; cursor: pointer; }
+    .alarm-btn.armed { background: #16a34a; color: white; }
+    .mute-btn { display: none; background: #dc2626; color: white; border: 2px solid white; padding: 7px 14px; border-radius: 8px; font-weight: bold; font-size: 0.85rem; cursor: pointer; animation: pulse 1s infinite; }
+    @keyframes pulse { 0% { opacity: 1; } 50% { opacity: 0.5; } 100% { opacity: 1; } }
     .container { padding: 20px; max-width: 900px; margin: 0 auto; width: 100%; box-sizing: border-box; overflow-y: auto; }
     .card { background: #1e293b; border-left: 5px solid #ef4444; padding: 16px; border-radius: 8px; margin-bottom: 14px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; }
     .card h3 { margin: 0 0 6px 0; color: #f87171; font-size: 1.05rem; }
@@ -17,10 +22,14 @@
     .map-btn:hover { background: #dc2626; }
   </style>
 </head>
-<body>
+<body onclick="armAudio()">
   <header>
     <h1>🚨 KIMYA-SOS COMMAND CENTER (NAIROBI)</h1>
-    <span class="badge" id="status-badge">CONNECTING...</span>
+    <div class="controls">
+      <button class="alarm-btn" id="arm-btn" onclick="event.stopPropagation(); armAudio(true)">🔊 TAP TO ARM LOUD SIREN</button>
+      <button class="mute-btn" id="mute-btn" onclick="event.stopPropagation(); stopSiren()">🔕 ACKNOWLEDGE & STOP SIREN</button>
+      <span class="badge" id="status-badge">CONNECTING...</span>
+    </div>
   </header>
   <div class="container" id="alert-list">
     <p style="color:#94a3b8;">Loading active SOS alerts from Supabase...</p>
@@ -29,6 +38,62 @@
   <script>
     const SUPABASE_URL = "https://" + "ryaqrsmyyguffaqsdzgo" + ".supabase.co";
     const SUPABASE_ANON_KEY = "sb_publishable_KTJjoVMfVh5DUh6LqJZpQw_G-vTmQGd";
+
+    let audioCtx = null;
+    let sirenInterval = null;
+    let knownAlertIds = null;
+
+    function armAudio(playTestBeep = false) {
+      if (!audioCtx) {
+        const AudioContext = window.AudioContext || window.webkitAudioContext;
+        audioCtx = new AudioContext();
+      }
+      if (audioCtx.state === "suspended") {
+        audioCtx.resume();
+      }
+      const btn = document.getElementById('arm-btn');
+      btn.innerText = "🔊 LOUD SIREN ARMED";
+      btn.classList.add("armed");
+
+      if (playTestBeep) {
+        playSirenBurst();
+      }
+    }
+
+    function playSirenBurst() {
+      if (!audioCtx) return;
+      const now = audioCtx.currentTime;
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+
+      osc.type = "sawtooth";
+      // Loud alternating emergency siren frequencies (880Hz <-> 1250Hz)
+      osc.frequency.setValueAtTime(880, now);
+      osc.frequency.setValueAtTime(1250, now + 0.35);
+      osc.frequency.setValueAtTime(880, now + 0.70);
+      osc.frequency.setValueAtTime(1250, now + 1.05);
+
+      gain.gain.setValueAtTime(1.0, now); // Maximum volume
+      gain.gain.exponentialRampToValueAtTime(0.01, now + 1.45);
+
+      osc.connect(gain);
+      gain.connect(audioCtx.destination);
+      osc.start(now);
+      osc.stop(now + 1.45);
+    }
+
+    function startContinuousSiren() {
+      document.getElementById('mute-btn').style.display = "inline-block";
+      if (sirenInterval) return;
+      playSirenBurst();
+      sirenInterval = setInterval(playSirenBurst, 1800);
+    }
+
+    function stopSiren() {
+      clearInterval(sirenInterval);
+      sirenInterval = null;
+      document.getElementById('mute-btn').style.display = "none";
+    }
 
     async function loadActiveAlerts() {
       const badge = document.getElementById('status-badge');
@@ -50,6 +115,22 @@
         const alerts = await alertsRes.json();
         const profiles = profilesRes.ok ? await profilesRes.json() : [];
         const tracks = tracksRes.ok ? await tracksRes.json() : [];
+
+        // Check if any brand-new SOS alert just arrived!
+        const currentIds = new Set(alerts.map(a => a.id));
+        if (knownAlertIds !== null) {
+          for (const id of currentIds) {
+            if (!knownAlertIds.has(id)) {
+              startContinuousSiren();
+              break;
+            }
+          }
+        }
+        knownAlertIds = currentIds;
+
+        if (alerts.length === 0) {
+          stopSiren();
+        }
 
         badge.innerText = alerts.length + " ACTIVE SOS ALERT(S)";
         list.innerHTML = "";
