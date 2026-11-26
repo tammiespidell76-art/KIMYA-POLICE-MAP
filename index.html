@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>KIMYA-SOS | Police & Authority Command Center</title>
+  <style>
+    body { margin: 0; font-family: Arial, sans-serif; background: #0f172a; color: white; display: flex; flex-direction: column; height: 100vh; }
+    header { background: #1e293b; padding: 14px 20px; display: flex; justify-content: space-between; align-items: center; border-bottom: 3px solid #ef4444; }
+    header h1 { margin: 0; font-size: 1.1rem; }
+    .badge { background: #ef4444; padding: 6px 14px; border-radius: 14px; font-size: 0.85rem; font-weight: bold; }
+    .container { padding: 20px; max-width: 900px; margin: 0 auto; width: 100%; box-sizing: border-box; overflow-y: auto; }
+    .card { background: #1e293b; border-left: 5px solid #ef4444; padding: 16px; border-radius: 8px; margin-bottom: 14px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; }
+    .card h3 { margin: 0 0 6px 0; color: #f87171; font-size: 1.05rem; }
+    .card p { margin: 3px 0; font-size: 0.9rem; color: #cbd5e1; }
+    .map-btn { background: #ef4444; color: white; text-decoration: none; padding: 10px 16px; border-radius: 6px; font-weight: bold; font-size: 0.9rem; display: inline-block; }
+    .map-btn:hover { background: #dc2626; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>🚨 KIMYA-SOS COMMAND CENTER (NAIROBI)</h1>
+    <span class="badge" id="status-badge">CONNECTING...</span>
+  </header>
+  <div class="container" id="alert-list">
+    <p style="color:#94a3b8;">Loading active SOS alerts from Supabase...</p>
+  </div>
+
+  <script>
+    const SUPABASE_URL = "https://" + "ryaqrsmyyguffaqsdzgo" + ".supabase.co";
+    const SUPABASE_ANON_KEY = "sb_publishable_KTJjoVMfVh5DUh6LqJZpQw_G-vTmQGd";
+
+    async function loadActiveAlerts() {
+      const badge = document.getElementById('status-badge');
+      const list = document.getElementById('alert-list');
+      const headers = { "apikey": SUPABASE_ANON_KEY, "Accept-Profile": "public" };
+
+      try {
+        const [alertsRes, profilesRes, tracksRes] = await Promise.all([
+          fetch(SUPABASE_URL + "/rest/v1/sos_alerts?status=eq.ACTIVE&select=*", { headers }),
+          fetch(SUPABASE_URL + "/rest/v1/profiles?select=*", { headers }),
+          fetch(SUPABASE_URL + "/rest/v1/gps_tracks?select=*&order=recorded_at.asc", { headers })
+        ]);
+
+        if (!alertsRes.ok) {
+          const errText = await alertsRes.text();
+          throw new Error("HTTP " + alertsRes.status + ": " + errText);
+        }
+
+        const alerts = await alertsRes.json();
+        const profiles = profilesRes.ok ? await profilesRes.json() : [];
+        const tracks = tracksRes.ok ? await tracksRes.json() : [];
+
+        badge.innerText = alerts.length + " ACTIVE SOS ALERT(S)";
+        list.innerHTML = "";
+
+        alerts.forEach(alert => {
+          const citizen = profiles.find(p => p.id === alert.citizen_id) || {};
+          const alertTracks = tracks.filter(t => t.alert_id === alert.id);
+          const lastPoint = alertTracks.length > 0 ? alertTracks[alertTracks.length - 1] : { latitude: -1.2245, longitude: 36.8780 };
+          const lat = Number(lastPoint.latitude);
+          const lng = Number(lastPoint.longitude);
+
+          const card = document.createElement('div');
+          card.className = 'card';
+
+          const info = document.createElement('div');
+          info.innerHTML = `
+            <h3>🚨 ${citizen.full_name || 'Test Citizen - Thome'}</h3>
+            <p><b>Phone:</b> ${citizen.phone_number || '+254700000000'} | <b>Next of Kin:</b> ${citizen.emergency_contact_phone || '+254711111111'}</p>
+            <p><b>Trigger:</b> ${alert.trigger_type} | <b>GPS:</b> ${lat.toFixed(5)}, ${lng.toFixed(5)}</p>
+          `;
+
+          const link = document.createElement('a');
+          link.className = 'map-btn';
+          link.innerText = '📍 Open Live Map Pin';
+          link.target = '_blank';
+          link.rel = 'noopener noreferrer';
+          link.href = "https://openstreetmap.org" + "/?mlat=" + lat + "&mlon=" + lng + "#map=16/" + lat + "/" + lng;
+
+          card.appendChild(info);
+          card.appendChild(link);
+          list.appendChild(card);
+        });
+      } catch (err) {
+        badge.innerText = "ERROR: " + err.message;
+      }
+    }
+
+    loadActiveAlerts();
+    setInterval(loadActiveAlerts, 5000);
+  </script>
+</body>
+</html>
